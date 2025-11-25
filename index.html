@@ -1,0 +1,350 @@
+<!doctype html>
+<!--
+Logistic Population Growth Simulation (single-file webpage)
+File: index.html
+
+What this contains:
+- Short theory & discretization (RK4) of the logistic ODE: dN/dt = r N (1 - N/K)
+- Interactive UI: set r, K, N0, dt, duration, choose integration method (Euler / RK4)
+- Canvas plot of population vs time + live numeric readout
+- Buttons: Start / Pause / Step / Reset / Export CSV
+
+How to use:
+1) Save this file as index.html in a new project folder.
+2) Open the folder in VS Code (File -> Open Folder).
+3) (Recommended) Install the "Live Server" extension in VS Code and click "Go Live" to serve the page, or open the file in your browser.
+4) Tweak parameters and press Start. Pause to inspect values. Export CSV when needed.
+
+Notes:
+- RK4 is more accurate and stable than plain Euler for stiff/large dt.
+- Typical parameter ranges: r in (0, 2), K positive (e.g. 100), N0 between 0 and K.
+- If dt is too large the solution can become inaccurate; try dt <= 0.1 for visual quality.
+
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Logistic Population Simulation</title>
+  <style>
+    :root{
+      font-family: Inter, system-ui, Segoe UI, Roboto, Helvetica, Arial;
+      margin: 0;
+      --primary: #2563eb;
+      --bg: #eef2ff;
+      --panel-bg: #ffffff;
+      --radius: 14px;
+      --shadow: 0 8px 24px rgba(0,0,0,0.08);
+    }
+    body{
+      display:flex;
+      gap:20px;
+      padding:22px;
+      background:var(--bg);
+      color:#222;
+      transition:0.3s ease;
+    }
+    .panel{
+      width:360px;
+      background:var(--panel-bg);
+      border-radius:var(--radius);
+      box-shadow:var(--shadow);
+      padding:18px;
+      transition: transform .2s ease, box-shadow .2s ease;
+    }
+    .panel:hover{
+      transform: translateY(-3px);
+      box-shadow:0 10px 28px rgba(0,0,0,0.12);
+    }
+    h1{
+      font-size:18px;
+      margin:0 0 12px;
+      color:#1e293b;
+    }
+    label{display:block;margin-top:12px;font-size:13px;font-weight:600;color:#334155}
+    input[type=range]{width:100%;cursor:pointer}
+    input[type=number], select{
+      width:100%;padding:8px;margin-top:6px;border-radius:8px;
+      border:1px solid #cbd5e1;
+      transition:border .2s ease;
+    }
+    input[type=number]:focus, select:focus{
+      outline:none;
+      border:1px solid var(--primary);
+      box-shadow:0 0 0 2px rgba(37,99,235,0.2);
+    }
+    button{
+      padding:8px 12px;
+      border-radius:10px;
+      border:none;
+      background:var(--primary);
+      color:white;
+      cursor:pointer;
+      margin-right:8px;
+      font-weight:600;
+      transition:background .2s ease, transform .15s;
+    }
+    button:hover{background:#1d4ed8;}
+    button:active{transform:scale(0.96);}
+    button.secondary{background:#64748b;}
+    button.secondary:hover{background:#475569;}
+    .row{display:flex;gap:8px}
+    canvas{
+      background:linear-gradient(180deg,#fafafa,#e2e8f0);
+      border-radius:18px;
+      box-shadow:inset 0 1px 1px rgba(255,255,255,0.7);
+      transition:0.3s ease;
+    }
+    canvas:hover{
+      box-shadow:0 6px 18px rgba(0,0,0,0.15);
+    }
+    .small{font-size:12px;color:#64748b;font-weight:500}
+    footer{font-size:12px;color:#94a3b8;margin-top:14px}
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <h1>Logistic population model — controls</h1>
+    <div class="small">Equation: <code>dN/dt = r N (1 - N/K)</code></div>
+
+    <label>Growth rate r <span class="small">(<span id="rVal">0.5</span>)</span>
+      <input id="rRange" type="range" min="0" max="2" step="0.01" value="0.5"></label>
+
+    <label>Carrying capacity K <span class="small">(<span id="KVal">100</span>)</span>
+      <input id="K" type="number" min="1" step="1" value="100"></label>
+
+    <label>Initial population N₀ <span class="small">(<span id="N0Val">5</span>)</span>
+      <input id="N0" type="number" min="0" step="0.1" value="5"></label>
+
+    <label>Time step dt <span class="small">(<span id="dtVal">0.1</span>)</span>
+      <input id="dt" type="number" step="0.01" min="0.001" value="0.1"></label>
+
+    <label>Duration (time units)
+      <input id="duration" type="number" step="1" min="1" value="200"></label>
+
+    <label>Integration method
+      <select id="method"><option value="rk4">RK4 (recommended)</option><option value="euler">Euler</option></select></label>
+
+    <div class="controls">
+      <button id="start">Start</button>
+      <button id="pause" class="secondary">Pause</button>
+      <button id="stepBtn" class="secondary">Step</button>
+      <button id="reset" class="secondary">Reset</button>
+      <button id="export" class="secondary">Export CSV</button>
+    </div>
+
+    <div style="margin-top:10px">
+      <div class="small">Time: <span id="time">0.00</span></div>
+      <div class="small">Population: <span class="value" id="pop">0</span></div>
+    </div>
+
+    <footer>Tip: use RK4 for larger dt and more accurate results. Try changing r and K.</footer>
+  </div>
+
+  <div style="flex:1;display:flex;flex-direction:column;gap:12px">
+    <canvas id="plot" width="900" height="480"></canvas>
+    <div style="display:flex;gap:12px;align-items:center">
+      <div class="panel" style="flex:1">
+        <h1 style="font-size:14px;margin-bottom:8px">Simulation info</h1>
+        <div class="small">Points: <span id="points">0</span></div>
+        <div class="small">Last step dt used: <span id="lastdt">-</span></div>
+        <div style="margin-top:10px" class="small">You can zoom the canvas by resizing your browser. For exporting, press Export CSV.</div>
+      </div>
+      <div class="panel" style="width:260px">
+        <h1 style="font-size:14px;margin-bottom:8px">Quick experiments</h1>
+        <div><button id="exp1">r=0.2, K=100, N0=5</button></div>
+        <div style="margin-top:8px"><button id="exp2">r=1.0, K=100, N0=1</button></div>
+        <div style="margin-top:8px"><button id="exp3">r=1.5, K=50, N0=40</button></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+// --- Model and integrators ---
+function logisticDerivative(N, r, K){
+  return r * N * (1 - N / K);
+}
+
+function eulerStep(N, dt, r, K){
+  return N + dt * logisticDerivative(N, r, K);
+}
+
+// RK4 single step
+function rk4Step(N, dt, r, K){
+  const f1 = logisticDerivative(N, r, K);
+  const f2 = logisticDerivative(N + 0.5*dt*f1, r, K);
+  const f3 = logisticDerivative(N + 0.5*dt*f2, r, K);
+  const f4 = logisticDerivative(N + dt*f3, r, K);
+  return N + (dt/6) * (f1 + 2*f2 + 2*f3 + f4);
+}
+
+// --- Canvas plotting helpers ---
+const canvas = document.getElementById('plot');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const margin = {l:60, r:20, t:20, b:60};
+
+function clearCanvas(){
+  ctx.clearRect(0,0,W,H);
+  // background
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0,0,W,H);
+}
+
+function drawAxes(maxT, maxN){
+  // axes lines
+  ctx.strokeStyle = '#ddd';
+  ctx.lineWidth = 1;
+  // x axis
+  ctx.beginPath(); ctx.moveTo(margin.l, H - margin.b); ctx.lineTo(W - margin.r, H - margin.b); ctx.stroke();
+  // y axis
+  ctx.beginPath(); ctx.moveTo(margin.l, margin.t); ctx.lineTo(margin.l, H - margin.b); ctx.stroke();
+
+  // ticks
+  ctx.fillStyle = '#333';
+  ctx.font = '12px Arial';
+  // x ticks
+  const xticks = 8;
+  for(let i=0;i<=xticks;i++){
+    const x = margin.l + (i/xticks) * (W - margin.l - margin.r);
+    const t = (i/xticks) * maxT;
+    ctx.beginPath(); ctx.moveTo(x, H - margin.b); ctx.lineTo(x, H - margin.b + 6); ctx.stroke();
+    ctx.fillText(t.toFixed(0), x-10, H - margin.b + 20);
+  }
+  // y ticks
+  const yticks = 6;
+  for(let j=0;j<=yticks;j++){
+    const y = margin.t + (j/yticks) * (H - margin.t - margin.b);
+    const val = maxN - (j/yticks) * maxN;
+    ctx.beginPath(); ctx.moveTo(margin.l-6, y); ctx.lineTo(margin.l, y); ctx.stroke();
+    ctx.fillText(val.toFixed(0), 6, y+4);
+  }
+
+  // labels
+  ctx.fillText('Time', W/2, H - 12);
+  ctx.save(); ctx.translate(14, H/2); ctx.rotate(-Math.PI/2); ctx.fillText('Population N(t)', 0, 0); ctx.restore();
+}
+
+function plotData(points, maxT, maxN){
+  clearCanvas();
+  drawAxes(maxT, maxN);
+  if(points.length<2) return;
+  // draw line
+  ctx.beginPath();
+  for(let i=0;i<points.length;i++){
+    const t = points[i][0], N = points[i][1];
+    const x = margin.l + (t/maxT) * (W - margin.l - margin.r);
+    const y = margin.t + (1 - N/maxN) * (H - margin.t - margin.b);
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.lineWidth = 2.5; ctx.strokeStyle = '#1f6feb'; ctx.stroke();
+}
+
+// --- Simulation state ---
+let sim = {
+  running: false,
+  t: 0,
+  points: [],
+  lastdt: 0
+};
+
+// DOM references
+const rRange = document.getElementById('rRange'); const rVal = document.getElementById('rVal');
+const Kinp = document.getElementById('K'); const N0inp = document.getElementById('N0'); const dtinp = document.getElementById('dt');
+const durationInp = document.getElementById('duration'); const methodSel = document.getElementById('method');
+const startBtn = document.getElementById('start'); const pauseBtn = document.getElementById('pause');
+const stepBtn = document.getElementById('stepBtn'); const resetBtn = document.getElementById('reset'); const exportBtn = document.getElementById('export');
+const timeLabel = document.getElementById('time'); const popLabel = document.getElementById('pop'); const pointsLabel = document.getElementById('points'); const lastdtLabel = document.getElementById('lastdt');
+
+// initialize display values
+rVal.textContent = rRange.value; document.getElementById('KVal').textContent = Kinp.value; document.getElementById('N0Val').textContent = N0inp.value; document.getElementById('dtVal').textContent = dtinp.value;
+
+rRange.addEventListener('input', ()=>{ rVal.textContent = rRange.value; });
+Kinp.addEventListener('input', ()=>{ document.getElementById('KVal').textContent = Kinp.value; });
+N0inp.addEventListener('input', ()=>{ document.getElementById('N0Val').textContent = N0inp.value; });
+dtinp.addEventListener('input', ()=>{ document.getElementById('dtVal').textContent = dtinp.value; });
+
+// reset simulation
+function resetSim(){
+  sim.running = false;
+  sim.t = 0;
+  sim.points = [];
+  sim.lastdt = 0;
+  const N0 = parseFloat(N0inp.value);
+  sim.points.push([0, N0]);
+  timeLabel.textContent = '0.00';
+  popLabel.textContent = N0.toFixed(3);
+  pointsLabel.textContent = sim.points.length;
+  lastdtLabel.textContent = '-';
+  plotData(sim.points, parseFloat(durationInp.value), Math.max(1, parseFloat(Kinp.value)));
+}
+
+resetSim();
+
+function stepOnce(){
+  const r = parseFloat(rRange.value); const K = parseFloat(Kinp.value); const dt = parseFloat(dtinp.value);
+  let N = sim.points[sim.points.length-1][1];
+  const method = methodSel.value;
+  let Nnext = method === 'euler' ? eulerStep(N, dt, r, K) : rk4Step(N, dt, r, K);
+  // prevent negatives
+  if(Nnext < 0) Nnext = 0;
+  sim.t += dt;
+  sim.points.push([sim.t, Nnext]);
+  sim.lastdt = dt; lastdtLabel.textContent = dt;
+  timeLabel.textContent = sim.t.toFixed(2);
+  popLabel.textContent = Nnext.toFixed(4);
+  pointsLabel.textContent = sim.points.length;
+  const maxT = parseFloat(durationInp.value);
+  const maxN = Math.max(parseFloat(Kinp.value), ...sim.points.map(p=>p[1]));
+  plotData(sim.points, maxT, maxN);
+}
+
+// animation loop (not real-time; just advances as fast as possible until duration reached)
+let animId = null;
+function runLoop(){
+  if(!sim.running) return;
+  const maxT = parseFloat(durationInp.value);
+  if(sim.t >= maxT){ sim.running = false; return; }
+  // step a bit; to avoid huge loops use requestAnimationFrame
+  stepOnce();
+  // continue
+  animId = requestAnimationFrame(runLoop);
+}
+
+startBtn.addEventListener('click', ()=>{
+  if(sim.running) return;
+  sim.running = true;
+  runLoop();
+});
+
+pauseBtn.addEventListener('click', ()=>{ sim.running = false; if(animId) cancelAnimationFrame(animId); });
+
+stepBtn.addEventListener('click', ()=>{ stepOnce(); });
+
+resetBtn.addEventListener('click', ()=>{ resetSim(); });
+
+exportBtn.addEventListener('click', ()=>{
+  const csv = ['time,population'].concat(sim.points.map(p=>p[0]+','+p[1]));
+  const blob = new Blob([csv.join('\n')], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'simulation.csv'; a.click(); URL.revokeObjectURL(url);
+});
+
+// quick experiment buttons
+document.getElementById('exp1').addEventListener('click', ()=>{ rRange.value='0.2'; rVal.textContent='0.2'; Kinp.value='100'; N0inp.value='5'; resetSim(); });
+document.getElementById('exp2').addEventListener('click', ()=>{ rRange.value='1.0'; rVal.textContent='1.0'; Kinp.value='100'; N0inp.value='1'; resetSim(); });
+document.getElementById('exp3').addEventListener('click', ()=>{ rRange.value='1.5'; rVal.textContent='1.5'; Kinp.value='50'; N0inp.value='40'; resetSim(); });
+
+// keyboard shortcuts
+window.addEventListener('keydown', (e)=>{
+  if(e.key===' '){ e.preventDefault(); sim.running = !sim.running; if(sim.running) runLoop(); }
+  if(e.key==='r') resetSim();
+  if(e.key==='s') stepOnce();
+});
+
+// initial draw
+plotData(sim.points, parseFloat(durationInp.value), parseFloat(Kinp.value));
+
+</script>
+</body>
+</html>
